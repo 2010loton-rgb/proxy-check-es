@@ -22,6 +22,7 @@ for proto in ('socks5','http'):
         if '://' in line:
             hp = line.split('://',1)[1]
             if ':' in hp: cands.append((proto, hp))
+cands = [('http','195.114.209.50:80'),('http','185.174.80.7:3128'),('http','37.59.138.176:8080'),('http','90.161.220.67:3128')] + [c for c in cands if c[1] not in ('195.114.209.50:80','185.174.80.7:3128','37.59.138.176:8080','90.161.220.67:3128')]
 cands = list(dict.fromkeys(cands))[:300]
 print(f'CANDIDATES {len(cands)}', flush=True)
 
@@ -100,10 +101,43 @@ def test_http(hp):
     finally:
         s.close()
 
+import ssl
+def test_connect_https(hp):
+    # HTTP proxy: CONNECT tunnel + TLS + GET https geo endpoint (duong KKB thuc su dung)
+    h, p = hp.rsplit(':', 1)
+    s = socket.create_connection((h, int(p)), timeout=8)
+    s.settimeout(10)
+    try:
+        s.sendall(b'CONNECT ip-api.com:443 HTTP/1.1\r\nHost: ip-api.com:443\r\n\r\n')
+        data = b''
+        while b'\r\n\r\n' not in data:
+            chunk = s.recv(4096)
+            if not chunk: return False
+            data += chunk
+        if b' 200' not in data.split(b'\r\n',1)[0]: return False
+        ctx = ssl.create_default_context()
+        ss = ctx.wrap_socket(s, server_hostname='ip-api.com')
+        ss.sendall(b'GET /json/?fields=query,countryCode HTTP/1.0\r\nHost: ip-api.com\r\n\r\n')
+        body = b''
+        while len(body) < 2000:
+            chunk = ss.recv(4096)
+            if not chunk: break
+            body += chunk
+        return b'"countryCode": "ES"' in body or b'"countryCode":"ES"' in body
+    except Exception:
+        return False
+    finally:
+        try: s.close()
+        except Exception: pass
+
 def test(c):
     proto, hp = c
     try:
-        return test_socks5(hp) if proto=='socks5' else test_http(hp)
+        r = test_socks5(hp) if proto=='socks5' else test_http(hp)
+        if r and proto == 'http':
+            https_ok = test_connect_https(hp)
+            return r + (('HTTPS-OK' if https_ok else 'HTTPS-FAIL'),)
+        return r
     except Exception:
         return None
 
@@ -114,6 +148,8 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=40) as ex:
 ok.sort(key=lambda x: x[4])
 with open('results.txt','w') as f:
     f.write(f'WORKING_ES {len(ok)} of {len(cands)} tested\n')
-    for proto, hp, ip, city, dt in ok:
-        f.write(f'{proto} {hp} -> {ip} ({city}) {dt}s\n')
+    for row in ok:
+        proto, hp, ip, city, dt = row[:5]
+        extra = row[5] if len(row) > 5 else ''
+        f.write(f'{proto} {hp} -> {ip} ({city}) {dt}s {extra}\n')
 print(open('results.txt').read())
