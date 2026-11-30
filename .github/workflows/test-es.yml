@@ -1,0 +1,27 @@
+name: test-es-proxies
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test Spain proxies
+        run: python test_es_proxies.py | tee run.log
+      - name: Summary
+        if: always()
+        run: cat results.txt >> $GITHUB_STEP_SUMMARY || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: es-proxy-results
+          path: |
+            results.txt
+            run.log
